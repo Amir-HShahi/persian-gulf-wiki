@@ -8,6 +8,7 @@ import com.persiangulfwiki.core.user.entity.UserRole;
 import com.persiangulfwiki.core.user.repository.UserRepository;
 import com.persiangulfwiki.core.user.repository.UserRoleRepository;
 
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -119,6 +120,51 @@ class GoogleOAuth2SuccessHandlerTests {
         assertThat(response.getCookie("access_token")).isNotNull();
         assertThat(response.getCookie("refresh_token")).isNotNull();
         assertThat(response.getRedirectedUrl()).isEqualTo(successRedirectUrl);
+    }
+
+    // SecurityConfig turned off Spring's automatic token replacement at sign-in (it fired on
+    // every request), so the handler must replace it itself: a new, non-empty cookie, never a
+    // deletion that would leave the browser's next write without one.
+    @Test
+    void realSessionSignInReplacesTheXsrfToken() throws Exception {
+        String email = "xsrf-real@example.com";
+        String googleSub = UUID.randomUUID().toString();
+        userRepository.save(User.builder()
+                .username("xsrfrealuser")
+                .email(email)
+                .passwordHash("already-set-hash")
+                .googleSub(googleSub)
+                .emailVerified(true)
+                .build());
+
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        invoke(googleSub, email, response, requestWithXsrfCookie("token-before-sign-in"));
+
+        assertReplacedXsrfToken(response, "token-before-sign-in");
+        assertThat(response.getRedirectedUrl()).isEqualTo(successRedirectUrl);
+    }
+
+    @Test
+    void pendingSignInReplacesTheXsrfToken() throws Exception {
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        invoke(UUID.randomUUID().toString(), "xsrf-pending@example.com", response,
+                requestWithXsrfCookie("token-before-sign-in"));
+
+        assertReplacedXsrfToken(response, "token-before-sign-in");
+        assertThat(response.getRedirectedUrl()).isEqualTo(pendingPasswordRedirectUrl);
+    }
+
+    private static MockHttpServletRequest requestWithXsrfCookie(String token) {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setCookies(new Cookie("XSRF-TOKEN", token));
+        return request;
+    }
+
+    private static void assertReplacedXsrfToken(MockHttpServletResponse response, String before) {
+        Cookie xsrf = response.getCookie("XSRF-TOKEN");
+        assertThat(xsrf).isNotNull();
+        assertThat(xsrf.getValue()).isNotBlank().isNotEqualTo(before);
+        assertThat(xsrf.getMaxAge()).isNotZero();
     }
 
     @Test
@@ -249,6 +295,7 @@ class GoogleOAuth2SuccessHandlerTests {
 
         assertThat(response.getRedirectedUrl()).isEqualTo(failureRedirectUrl);
         assertThat(response.getCookie("access_token")).isNull();
+        assertThat(response.getCookie("XSRF-TOKEN")).isNull();
         assertThat(userRepository.findByEmail(email)).isEmpty();
     }
 

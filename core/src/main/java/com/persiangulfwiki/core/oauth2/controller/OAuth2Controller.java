@@ -86,6 +86,8 @@ public class OAuth2Controller {
             + "taken by another account (`detail`: \"username already in use\") — either detected by an "
             + "upfront existence check or, on a check-then-insert race, by a unique-constraint violation on "
             + "save.", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "403", description = "The X-XSRF-TOKEN header is missing, not encoded, or does not "
+            + "match the XSRF-TOKEN cookie (code `CSRF_TOKEN_INVALID`).", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
     @SecurityRequirement(name = "cookieAuth")
     @Parameter(name = "X-XSRF-TOKEN", in = ParameterIn.HEADER, required = true, description = "CSRF token. Call GET /api/auth/csrf first to receive the XSRF-TOKEN cookie, "
             + "then encode its value and send the encoded result in this header — see the API "

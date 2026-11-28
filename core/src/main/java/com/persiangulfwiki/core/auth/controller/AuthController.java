@@ -8,6 +8,7 @@ import com.persiangulfwiki.core.auth.exception.InvalidRefreshTokenException;
 import com.persiangulfwiki.core.auth.service.AuthService;
 import com.persiangulfwiki.core.common.dto.ApiResult;
 import com.persiangulfwiki.core.emailverification.service.EmailVerificationService;
+import com.persiangulfwiki.core.security.CsrfTokenRotator;
 import com.persiangulfwiki.core.user.entity.User;
 import com.persiangulfwiki.core.utils.CookieUtils;
 
@@ -57,6 +58,7 @@ public class AuthController {
         private final AuthService authService;
         private final EmailVerificationService emailVerificationService;
         private final MessageSource messageSource;
+        private final CsrfTokenRotator csrfTokenRotator;
 
         @Value("${app.jwt.access-token-cookie-name}")
         private final String accessTokenCookieName;
@@ -71,7 +73,10 @@ public class AuthController {
                         "encode the XSRF-TOKEN " +
                         "cookie's value and send the encoded result as the X-XSRF-TOKEN header on that request " +
                         "— see the API description above for the required encoding algorithm; sending the raw " +
-                        "cookie value is rejected.")
+                        "cookie value is rejected. The cookie then stays valid for the session; there is no need to " +
+                        "call this again after register, login, logout, logout-all or Google sign-in, whose responses " +
+                        "set a new one (see \"CSRF token lifetime\" above). Call it again only to recover from a 403 " +
+                        "with code `CSRF_TOKEN_INVALID`.")
         @ApiResponse(responseCode = "204", description = "XSRF-TOKEN cookie set on the response")
         @GetMapping("/csrf")
         @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -93,9 +98,10 @@ public class AuthController {
                         "finding a way to sign out.")
         @ApiResponse(responseCode = "201", description = "User created; access and refresh cookies set (auto-login on signup, same cookies "
                         +
-                        "as login).", headers = @Header(name = "Set-Cookie", description = "Two cookies are set: `access_token` (short-lived) and `refresh_token` "
+                        "as login).", headers = @Header(name = "Set-Cookie", description = "Three cookies are set: `access_token` (short-lived) and `refresh_token` "
                         +
-                        "(long-lived), identical in shape to login's. The freshly-registered account is "
+                        "(long-lived), identical in shape to login's, plus a new `XSRF-TOKEN` that replaces the one this " +
+                        "request was sent with (see \"CSRF token lifetime\" above). The freshly-registered account is "
                         +
                         "unverified, so its access token carries a `verified: false` claim — most endpoints "
                         +
@@ -123,7 +129,7 @@ public class AuthController {
                         +
                         "body is looked at, so it is returned regardless of whether the credentials "
                         +
-                        "themselves are valid.", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+                        "themselves are valid. The error `code` is `CSRF_TOKEN_INVALID`.", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
         @PostMapping("/register")
         @ResponseStatus(HttpStatus.CREATED)
         public ApiResult<RegisterResponse> register(@Valid @RequestBody RegisterRequest request,
@@ -138,6 +144,7 @@ public class AuthController {
                 // so the access token's `verified` claim is false until email verification.
                 LoginResult result = authService.issueSessionFor(user, httpRequest);
                 setAuthCookies(response, result);
+                csrfTokenRotator.rotate(httpRequest, response);
 
                 // Triggered after register's transaction has committed: a failure here (e.g. a
                 // transient DB error persisting the token) must never turn a successful
@@ -164,7 +171,8 @@ public class AuthController {
                         "(long-lived, used to obtain new access tokens from POST /api/auth/refresh). Both are " +
                         "HttpOnly (not readable from JavaScript), Secure (HTTPS only), SameSite=None, and scoped " +
                         "to path `/`. Each expires after its own lifetime — `refresh_token` outlives " +
-                        "`access_token` by design.", schema = @Schema(type = "string")))
+                        "`access_token` by design. A new `XSRF-TOKEN` cookie is set too, replacing the one this " +
+                        "request was sent with (see \"CSRF token lifetime\" above).", schema = @Schema(type = "string")))
         @ApiResponse(responseCode = "400", description = "Request failed field validation. `detail` is a fixed " +
                         "summary string (\"validation failed\") — the actual failures are in the `errors` array, " +
                         "one entry per field with `field` and `message`. `email` and `password` are both " +
@@ -185,7 +193,7 @@ public class AuthController {
                         +
                         "body is looked at, so it is returned regardless of whether the credentials "
                         +
-                        "themselves are valid.", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+                        "themselves are valid. The error `code` is `CSRF_TOKEN_INVALID`.", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
         @PostMapping("/login")
         @ResponseStatus(HttpStatus.OK)
         public ApiResult<Void> login(@Valid @RequestBody LoginRequest request,
@@ -196,6 +204,7 @@ public class AuthController {
                 // silently kill the session the caller still has.
                 revokePresentedSession(httpRequest);
                 setAuthCookies(response, result);
+                csrfTokenRotator.rotate(httpRequest, response);
 
                 String message = messageSource.getMessage("success.login", null, LocaleContextHolder.getLocale());
                 return ApiResult.ofMessage(message);
@@ -216,6 +225,9 @@ public class AuthController {
         @ApiResponse(responseCode = "401", description = "Refresh token cookie missing, unrecognized, already revoked, or expired — or the "
                         +
                         "account it belongs to has since been disabled.", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+        @ApiResponse(responseCode = "403", description = "One of: the X-XSRF-TOKEN header is missing, not encoded, or does "
+                        + "not match the XSRF-TOKEN cookie (code `CSRF_TOKEN_INVALID`); or the session belongs to a Google "
+                        + "sign-up that has not set its password yet (code `PASSWORD_SETUP_REQUIRED`).", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
         @Parameter(name = "X-XSRF-TOKEN", in = ParameterIn.HEADER, required = true, description = "CSRF token. Call GET /api/auth/csrf first to receive the XSRF-TOKEN cookie, "
                         +
                         "then encode its value and send the encoded result in this header — see the API "
@@ -247,7 +259,11 @@ public class AuthController {
                         +
                         "with an empty value and Max-Age 0 so the browser deletes them. Uses the same " +
                         "HttpOnly/Secure/SameSite=None/path `/` attributes as when they were set, which is " +
-                        "required for the browser to recognize this as clearing the same cookie.", schema = @Schema(type = "string")))
+                        "required for the browser to recognize this as clearing the same cookie. A new `XSRF-TOKEN` " +
+                        "cookie is set too, replacing the one this request was sent with (see \"CSRF token " +
+                        "lifetime\" above).", schema = @Schema(type = "string")))
+        @ApiResponse(responseCode = "403", description = "The X-XSRF-TOKEN header is missing, not encoded, or does not "
+                        + "match the XSRF-TOKEN cookie (code `CSRF_TOKEN_INVALID`).", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
         @Parameter(name = "X-XSRF-TOKEN", in = ParameterIn.HEADER, required = true, description = "CSRF token. Call GET /api/auth/csrf first to receive the XSRF-TOKEN cookie, "
                         +
                         "then encode its value and send the encoded result in this header — see the API "
@@ -267,6 +283,7 @@ public class AuthController {
                                 buildCookie(accessTokenCookieName, "", Duration.ZERO).toString());
                 response.addHeader(HttpHeaders.SET_COOKIE,
                                 buildCookie(refreshTokenCookieName, "", Duration.ZERO).toString());
+                csrfTokenRotator.rotate(request, response);
 
                 String message = messageSource.getMessage("success.logout", null, LocaleContextHolder.getLocale());
                 return ApiResult.ofMessage(message);
@@ -280,10 +297,15 @@ public class AuthController {
                         +
                         "with an empty value and Max-Age 0 so the browser deletes them. Uses the same " +
                         "HttpOnly/Secure/SameSite=None/path `/` attributes as when they were set, which is " +
-                        "required for the browser to recognize this as clearing the same cookie.", schema = @Schema(type = "string")))
+                        "required for the browser to recognize this as clearing the same cookie. A new `XSRF-TOKEN` " +
+                        "cookie is set too, replacing the one this request was sent with (see \"CSRF token " +
+                        "lifetime\" above).", schema = @Schema(type = "string")))
         @ApiResponse(responseCode = "401", description = "Access token cookie missing, invalid, or expired. This endpoint requires "
                         +
                         "authentication, unlike the rest of this resource.", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+        @ApiResponse(responseCode = "403", description = "One of: the X-XSRF-TOKEN header is missing, not encoded, or does "
+                        + "not match the XSRF-TOKEN cookie (code `CSRF_TOKEN_INVALID`); or the session belongs to a Google "
+                        + "sign-up that has not set its password yet (code `PASSWORD_SETUP_REQUIRED`).", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
         @SecurityRequirement(name = "cookieAuth")
         @Parameter(name = "X-XSRF-TOKEN", in = ParameterIn.HEADER, required = true, description = "CSRF token. Call GET /api/auth/csrf first to receive the XSRF-TOKEN cookie, "
                         +
@@ -294,7 +316,7 @@ public class AuthController {
                         "here is rejected.")
         @PostMapping("/logout-all")
         @ResponseStatus(HttpStatus.OK)
-        public ApiResult<Void> logoutAll(HttpServletResponse response) {
+        public ApiResult<Void> logoutAll(HttpServletRequest request, HttpServletResponse response) {
                 Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
                 UUID userId = UUID.fromString(authentication.getName());
                 authService.logoutAll(userId);
@@ -303,6 +325,7 @@ public class AuthController {
                                 buildCookie(accessTokenCookieName, "", Duration.ZERO).toString());
                 response.addHeader(HttpHeaders.SET_COOKIE,
                                 buildCookie(refreshTokenCookieName, "", Duration.ZERO).toString());
+                csrfTokenRotator.rotate(request, response);
 
                 String message = messageSource.getMessage("success.logoutAll", null, LocaleContextHolder.getLocale());
                 return ApiResult.ofMessage(message);

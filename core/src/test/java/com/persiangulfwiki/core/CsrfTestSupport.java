@@ -18,6 +18,11 @@ import java.util.List;
 // Deliberately not named csrf(): Spring Security's own
 // SecurityMockMvcRequestPostProcessors.csrf() is a different mechanism, and a test that
 // imported the wrong one would fail confusingly.
+//
+// Because xsrf() mints a fresh, matching pair for every request, it can't detect anything
+// that happens to the cookie between requests: a response that deleted XSRF-TOKEN after
+// every authenticated request went unnoticed here. A test about the token's lifecycle, or
+// one making several writes as the same browser, uses BrowserCookieJar instead.
 public final class CsrfTestSupport {
 
     private CsrfTestSupport() {
