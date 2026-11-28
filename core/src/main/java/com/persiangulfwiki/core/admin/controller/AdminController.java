@@ -1,6 +1,7 @@
 package com.persiangulfwiki.core.admin.controller;
 
 import com.persiangulfwiki.core.admin.dto.AdminUserListResponse;
+import com.persiangulfwiki.core.admin.dto.AdminUserUpdateRequest;
 import com.persiangulfwiki.core.admin.dto.RoleGrantRequest;
 import com.persiangulfwiki.core.admin.dto.UserRoleFilter;
 import com.persiangulfwiki.core.admin.dto.UserStatusRequest;
@@ -150,6 +151,41 @@ public class AdminController {
     public ApiResult<Void> updateStatus(@PathVariable UUID id, @Valid @RequestBody UserStatusRequest request) {
         adminService.updateStatus(currentUserId(), id, request);
         String message = messageSource.getMessage("success.adminStatusUpdated", null, LocaleContextHolder.getLocale());
+        return ApiResult.ofMessage(message);
+    }
+
+    @Operation(summary = "Update a user's roles and status together", description = "Admin only. For an edit dialog "
+            + "that saves roles and status with one button. All changes are applied or none are: if any role change "
+            + "or the status change fails, nothing is saved. Role changes are applied in the order sent, with the "
+            + "same rules as the single-role endpoint (granting a pair the user already holds is a 409, revoking one "
+            + "they don't hold is a 404, revoking the last ADMIN is a 409). The status change works exactly like "
+            + "the status endpoint. Send at least one of `roles` (up to 20 changes) or `status`.")
+    @ApiResponse(responseCode = "200", description = "Every change was applied. No payload — the response carries "
+            + "only a confirmation message.")
+    @ApiResponse(responseCode = "400", description = "Request failed field validation (`code` VALIDATION_FAILED, the "
+            + "failures in `errors`): neither `roles` nor `status` was sent, `roles` has more than 20 entries, or an "
+            + "entry is missing `role`/`action` or the status is missing `action`. A `role`, `action` or `expertise` "
+            + "value outside its allowed set (exact, upper case) is also a 400, but as an unreadable body: `code` is "
+            + "HTTP_MESSAGE_NOT_READABLE and there is no `errors` array.", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "401", description = "Access token cookie missing, invalid, or expired.", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "403", description = "Either the account is authenticated but not an admin, or its email address "
+            + "is not yet verified — both surface as a plain 403 with no way to distinguish them from the "
+            + "response's status code alone; read `detail` for which one occurred.", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "Target user not found, or a revoke names a role the user doesn't "
+            + "hold. Nothing was saved.", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "A grant names a role the user already holds, or a revoke would "
+            + "leave zero ADMIN users. Nothing was saved.", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @Parameter(name = "X-XSRF-TOKEN", in = ParameterIn.HEADER, required = true, description = "CSRF token. Call GET /api/auth/csrf first to receive the XSRF-TOKEN cookie, "
+            + "then encode its value and send the encoded result in this header — see the API "
+            + "description above for the required encoding algorithm; sending the raw cookie "
+            + "value here is rejected.")
+    // Same token-latency caveat as updateRole: a revoke only affects newly issued tokens.
+    @PreAuthorize("hasRole('ADMIN')")
+    @PatchMapping("/users/{id}")
+    @ResponseStatus(HttpStatus.OK)
+    public ApiResult<Void> updateUser(@PathVariable UUID id, @Valid @RequestBody AdminUserUpdateRequest request) {
+        adminService.updateUser(currentUserId(), id, request);
+        String message = messageSource.getMessage("success.adminUserUpdated", null, LocaleContextHolder.getLocale());
         return ApiResult.ofMessage(message);
     }
 

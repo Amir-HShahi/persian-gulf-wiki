@@ -2,6 +2,7 @@ package com.persiangulfwiki.core.admin;
 
 import tools.jackson.databind.ObjectMapper;
 import com.persiangulfwiki.core.TestcontainersConfiguration;
+import com.persiangulfwiki.core.admin.dto.AdminUserUpdateRequest;
 import com.persiangulfwiki.core.admin.dto.GrantAction;
 import com.persiangulfwiki.core.admin.dto.RoleGrantRequest;
 import com.persiangulfwiki.core.admin.dto.UserStatusAction;
@@ -24,15 +25,19 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Comparator;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 import java.util.Base64;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
@@ -660,6 +665,141 @@ class AdminFlowIntegrationTests {
                 .filteredOn(userRole -> userRole.getRole() == Role.EXPERT_REVIEWER)
                 .extracting(UserRole::getExpertise)
                 .containsExactlyInAnyOrder(SubjectKind.STRAIT, SubjectKind.FISHING_GROUND, SubjectKind.PROVINCE);
+    }
+
+    private ResultActions patchUser(UUID userId, Cookie accessCookie, Object body) throws Exception {
+        Cookie csrfCookie = fetchCsrfCookie();
+        return mockMvc.perform(patch("/api/admin/users/" + userId)
+                .cookie(accessCookie, csrfCookie)
+                .header("X-XSRF-TOKEN", maskCsrfToken(csrfCookie.getValue()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(body)));
+    }
+
+    @Test
+    void combinedUpdateAppliesRoleChangesAndStatusInOneRequest() throws Exception {
+        seedAdmin("admin-combined6@example.com", "admincombined6");
+        Cookie adminAccessCookie = loginAccessCookie("admin-combined6@example.com");
+
+        registerContributor("acfrank", "ac-frank@example.com");
+        User frank = userRepository.findByEmail("ac-frank@example.com").orElseThrow();
+
+        AdminUserUpdateRequest update = new AdminUserUpdateRequest(
+                List.of(new RoleGrantRequest(Role.MODERATOR, null, GrantAction.GRANT),
+                        new RoleGrantRequest(Role.EXPERT_REVIEWER, SubjectKind.ISLAND, GrantAction.GRANT)),
+                new UserStatusRequest(UserStatusAction.SUSPEND));
+        patchUser(frank.getId(), adminAccessCookie, update)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").isNotEmpty());
+
+        assertThat(userRoleRepository.findByUserId(frank.getId()))
+                .extracting(UserRole::getRole, UserRole::getExpertise)
+                .contains(tuple(Role.MODERATOR, null), tuple(Role.EXPERT_REVIEWER, SubjectKind.ISLAND));
+        assertThat(userRepository.findById(frank.getId()).orElseThrow().isEnabled()).isFalse();
+
+        // Status alone through the combined endpoint, then the single-purpose status endpoint
+        // still works alongside it.
+        patchUser(frank.getId(), adminAccessCookie,
+                new AdminUserUpdateRequest(null, new UserStatusRequest(UserStatusAction.REINSTATE)))
+                .andExpect(status().isOk());
+        assertThat(userRepository.findById(frank.getId()).orElseThrow().isEnabled()).isTrue();
+
+        Cookie csrfCookie = fetchCsrfCookie();
+        mockMvc.perform(patch("/api/admin/users/" + frank.getId() + "/status")
+                        .cookie(adminAccessCookie, csrfCookie)
+                        .header("X-XSRF-TOKEN", maskCsrfToken(csrfCookie.getValue()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new UserStatusRequest(UserStatusAction.BAN))))
+                .andExpect(status().isOk());
+        assertThat(userRepository.findById(frank.getId()).orElseThrow().isEnabled()).isFalse();
+    }
+
+    @Test
+    void combinedUpdateSavesNothingWhenAnyChangeFails() throws Exception {
+        seedAdmin("admin-combined7@example.com", "admincombined7");
+        Cookie adminAccessCookie = loginAccessCookie("admin-combined7@example.com");
+
+        registerContributor("acgrace", "ac-grace@example.com");
+        User grace = userRepository.findByEmail("ac-grace@example.com").orElseThrow();
+        userRoleRepository.save(UserRole.builder().user(grace).role(Role.MODERATOR).build());
+
+        // The ISLAND grant succeeds first, then the duplicate MODERATOR grant fails.
+        AdminUserUpdateRequest conflicting = new AdminUserUpdateRequest(
+                List.of(new RoleGrantRequest(Role.EXPERT_REVIEWER, SubjectKind.ISLAND, GrantAction.GRANT),
+                        new RoleGrantRequest(Role.MODERATOR, null, GrantAction.GRANT)),
+                new UserStatusRequest(UserStatusAction.BAN));
+        patchUser(grace.getId(), adminAccessCookie, conflicting)
+                .andExpect(status().isConflict());
+
+        AdminUserUpdateRequest missingRole = new AdminUserUpdateRequest(
+                List.of(new RoleGrantRequest(Role.EXPERT_REVIEWER, SubjectKind.PORT, GrantAction.GRANT),
+                        new RoleGrantRequest(Role.ADMIN, null, GrantAction.REVOKE)),
+                null);
+        patchUser(grace.getId(), adminAccessCookie, missingRole)
+                .andExpect(status().isNotFound());
+
+        assertThat(userRoleRepository.findByUserId(grace.getId()))
+                .noneMatch(userRole -> userRole.getRole() == Role.EXPERT_REVIEWER);
+        assertThat(userRepository.findById(grace.getId()).orElseThrow().isEnabled()).isTrue();
+
+        patchUser(UUID.randomUUID(), adminAccessCookie,
+                new AdminUserUpdateRequest(null, new UserStatusRequest(UserStatusAction.SUSPEND)))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void combinedUpdateRejectsAnEmptyOrOversizedRequest() throws Exception {
+        seedAdmin("admin-combined8@example.com", "admincombined8");
+        Cookie adminAccessCookie = loginAccessCookie("admin-combined8@example.com");
+
+        registerContributor("acheidi", "ac-heidi@example.com");
+        User heidi = userRepository.findByEmail("ac-heidi@example.com").orElseThrow();
+
+        patchUser(heidi.getId(), adminAccessCookie, new AdminUserUpdateRequest(List.of(), null))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.errors", hasSize(1)));
+
+        List<RoleGrantRequest> tooMany = Collections.nCopies(AdminUserUpdateRequest.MAX_ROLE_CHANGES + 1,
+                new RoleGrantRequest(Role.MODERATOR, null, GrantAction.GRANT));
+        patchUser(heidi.getId(), adminAccessCookie, new AdminUserUpdateRequest(tooMany, null))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        patchUser(heidi.getId(), adminAccessCookie, new AdminUserUpdateRequest(
+                List.of(new RoleGrantRequest(null, null, GrantAction.GRANT)), new UserStatusRequest(null)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors", hasSize(2)));
+
+        assertThat(userRoleRepository.findByUserId(heidi.getId()))
+                .noneMatch(userRole -> userRole.getRole() == Role.MODERATOR);
+    }
+
+    @Test
+    void combinedUpdateIsForbiddenForNonAdminsAndWithoutCsrfToken() throws Exception {
+        seedAdmin("admin-combined9@example.com", "admincombined9");
+        Cookie adminAccessCookie = loginAccessCookie("admin-combined9@example.com");
+
+        registerContributor("acivan", "ac-ivan@example.com");
+        User ivan = userRepository.findByEmail("ac-ivan@example.com").orElseThrow();
+        // Verified, so the 403 below comes from the admin check, not the email-verification gate.
+        ivan.setEmailVerified(true);
+        userRepository.save(ivan);
+        Cookie ivanAccessCookie = loginAccessCookie("ac-ivan@example.com");
+
+        AdminUserUpdateRequest selfPromotion = new AdminUserUpdateRequest(
+                List.of(new RoleGrantRequest(Role.ADMIN, null, GrantAction.GRANT)), null);
+        patchUser(ivan.getId(), ivanAccessCookie, selfPromotion)
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch("/api/admin/users/" + ivan.getId())
+                        .cookie(adminAccessCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(selfPromotion)))
+                .andExpect(status().isForbidden());
+
+        assertThat(userRoleRepository.findByUserId(ivan.getId()))
+                .noneMatch(userRole -> userRole.getRole() == Role.ADMIN);
     }
 
     @Test
