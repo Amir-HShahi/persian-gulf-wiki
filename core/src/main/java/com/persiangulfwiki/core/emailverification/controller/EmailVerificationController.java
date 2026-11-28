@@ -70,6 +70,9 @@ public class EmailVerificationController {
     @ApiResponse(responseCode = "401", description = "Caller is not authenticated (missing/invalid/expired session cookie)", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "404", description = "The authenticated user id no longer resolves to a user (e.g. the account "
             + "was deleted after the session cookie was issued).", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "403", description = "One of: the X-XSRF-TOKEN header is missing, not encoded, or does "
+            + "not match the XSRF-TOKEN cookie (code `CSRF_TOKEN_INVALID`); or the session belongs to a Google "
+            + "sign-up that has not set its password yet (code `PASSWORD_SETUP_REQUIRED`).", content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
     @Parameter(name = "X-XSRF-TOKEN", in = ParameterIn.HEADER, required = true,
             description = "CSRF token. Call GET /api/auth/csrf first to receive the XSRF-TOKEN "
                     + "cookie, then encode its value and send the encoded result in this header "

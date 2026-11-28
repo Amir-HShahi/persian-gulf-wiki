@@ -14,6 +14,7 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.authentication.session.NullAuthenticatedSessionStrategy;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.web.cors.CorsConfigurationSource;
 
@@ -29,12 +30,14 @@ public class SecurityConfig {
     private final GoogleOAuth2SuccessHandler googleOAuth2SuccessHandler;
     private final GoogleOAuth2FailureHandler googleOAuth2FailureHandler;
     private final ProblemDetailAuthenticationEntryPoint problemDetailAuthenticationEntryPoint;
+    private final ProblemDetailAccessDeniedHandler problemDetailAccessDeniedHandler;
 
-    @Value("${app.cookie.domain}")
-    private String cookieDomain;
-
+    // A bean rather than a local so CsrfTokenRotator writes the exact same cookie (name,
+    // Domain, flags) the filter reads. Static because GoogleOAuth2SuccessHandler, which this
+    // class is constructed with, needs it through CsrfTokenRotator: an instance method would
+    // need this class to exist first, a circular reference.
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    static CookieCsrfTokenRepository csrfTokenRepository(@Value("${app.cookie.domain}") String cookieDomain) {
         CookieCsrfTokenRepository csrfTokenRepository = CookieCsrfTokenRepository.withHttpOnlyFalse();
         // Without an explicit Domain, the XSRF-TOKEN cookie is host-only to the API's own
         // hostname (e.g. api.persiangulfwiki.ravensandrunse.me) — frontend JS on a sibling
@@ -42,6 +45,12 @@ public class SecurityConfig {
         // double-submit check can never succeed. Widening to the shared registrable parent
         // domain makes it visible to both.
         csrfTokenRepository.setCookieCustomizer(cookie -> cookie.domain(cookieDomain));
+        return csrfTokenRepository;
+    }
+
+    @Bean
+    SecurityFilterChain securityFilterChain(HttpSecurity http, CookieCsrfTokenRepository csrfTokenRepository)
+            throws Exception {
         http
                 // CORS preflight (OPTIONS) requests carry no cookies and no CSRF token by
                 // design — they're sent bare to ask permission before the real request. This
@@ -68,7 +77,13 @@ public class SecurityConfig {
                         // cross-site submission gains nothing the attacker couldn't do directly.
                         .ignoringRequestMatchers("/api/password/forgot-password",
                                 "/api/password/reset-password",
-                                "/api/email-verification/verify"))
+                                "/api/email-verification/verify")
+                        // The STATELESS policy below makes SessionManagementFilter treat every
+                        // JWT-authenticated request as a fresh login, and the default
+                        // CsrfAuthenticationStrategy answers each one by deleting XSRF-TOKEN, so
+                        // every second write failed. The token is replaced instead only where the
+                        // identity really changes: see CsrfTokenRotator's callers.
+                        .sessionAuthenticationStrategy(new NullAuthenticatedSessionStrategy()))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         // Boot's error page is an internal forward to /error that re-enters this chain
@@ -111,7 +126,10 @@ public class SecurityConfig {
                         // never make a public page less reachable than no cookie at all.
                         .requestMatchers(PublicRoutes.CONTENT_READS).permitAll()
                         .anyRequest().authenticated())
-                .exceptionHandling(ex -> ex.authenticationEntryPoint(problemDetailAuthenticationEntryPoint))
+                // CsrfFilter takes its access-denied handler from here too, so a CSRF rejection
+                // is a ProblemDetail like every other 403 instead of Boot's /error body.
+                .exceptionHandling(ex -> ex.authenticationEntryPoint(problemDetailAuthenticationEntryPoint)
+                        .accessDeniedHandler(problemDetailAccessDeniedHandler))
                 // Both default to enabled and would otherwise turn an unauthenticated request
                 // into a 302 to a phantom login page instead of a 401.
                 .httpBasic(AbstractHttpConfigurer::disable)

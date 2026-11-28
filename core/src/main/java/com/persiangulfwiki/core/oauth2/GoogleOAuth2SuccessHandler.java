@@ -2,6 +2,7 @@ package com.persiangulfwiki.core.oauth2;
 
 import com.persiangulfwiki.core.auth.dto.LoginResult;
 import com.persiangulfwiki.core.auth.service.AuthService;
+import com.persiangulfwiki.core.security.CsrfTokenRotator;
 import com.persiangulfwiki.core.security.JwtService;
 import com.persiangulfwiki.core.user.entity.User;
 import com.persiangulfwiki.core.utils.CookieUtils;
@@ -39,6 +40,7 @@ public class GoogleOAuth2SuccessHandler implements AuthenticationSuccessHandler 
     private final GoogleOAuth2UserResolver userResolver;
     private final AuthService authService;
     private final JwtService jwtService;
+    private final CsrfTokenRotator csrfTokenRotator;
 
     @Value("${app.jwt.access-token-cookie-name}")
     private final String accessTokenCookieName;
@@ -80,7 +82,7 @@ public class GoogleOAuth2SuccessHandler implements AuthenticationSuccessHandler 
             GoogleOAuth2LoginOutcome outcome = userResolver.resolve(googleSub, email, request.getLocale());
 
             if (outcome.pending()) {
-                issuePendingSessionAndRedirect(outcome.user(), response);
+                issuePendingSessionAndRedirect(outcome.user(), request, response);
             } else {
                 issueRealSessionAndRedirect(outcome.user(), request, response);
             }
@@ -101,16 +103,19 @@ public class GoogleOAuth2SuccessHandler implements AuthenticationSuccessHandler 
         ResponseCookie refreshCookie = CookieUtils.build(refreshTokenCookieName, result.refreshToken(),
                 Duration.ofDays(result.refreshTokenTtlDays()));
         response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie.toString());
+        csrfTokenRotator.rotate(request, response);
 
         response.sendRedirect(successRedirectUrl);
     }
 
-    private void issuePendingSessionAndRedirect(User user, HttpServletResponse response) throws IOException {
+    private void issuePendingSessionAndRedirect(User user, HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
         String pendingToken = jwtService.generatePendingPasswordSetupToken(user.getId());
 
         ResponseCookie pendingCookie = CookieUtils.build(accessTokenCookieName, pendingToken,
                 Duration.ofMinutes(pendingTokenTtlMinutes));
         response.addHeader(HttpHeaders.SET_COOKIE, pendingCookie.toString());
+        csrfTokenRotator.rotate(request, response);
 
         response.sendRedirect(pendingPasswordRedirectUrl);
     }

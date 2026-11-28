@@ -196,6 +196,20 @@ public class OpenApiConfig {
                                 (forgot-password, reset-password, verify-email) — everything else, including \
                                 register and login, needs the encoded header on every request.
 
+                                ## CSRF token lifetime
+
+                                The `XSRF-TOKEN` cookie stays valid for the whole session. It changes only when \
+                                the identity behind the session changes: the responses to register, login, \
+                                logout, logout-all and Google sign-in each set a new `XSRF-TOKEN` cookie, and the \
+                                previous value stops working. No other response changes or clears it. Read the \
+                                cookie's current value each time you encode the header, rather than keeping a \
+                                copy from earlier in the session.
+
+                                A request rejected for CSRF gets a 403 error object with `code` \
+                                `CSRF_TOKEN_INVALID`: the header was missing or not encoded, or it did not match \
+                                the cookie, or there was no cookie. To recover, call `GET /api/auth/csrf` to get \
+                                a current cookie and retry the request once.
+
                                 ## Local development: cookies won't show up on plain `localhost`
 
                                 All auth/session/CSRF cookies this API sets carry a `Domain` attribute scoped to \
@@ -305,6 +319,10 @@ public class OpenApiConfig {
                                         `POST /api/auth/oauth2/complete-registration` to finish registration.
                                         - Consent denied, or sign-in failed for any other reason: the browser \
                                         lands on an error page.
+
+                                        In the first two outcomes the response also sets a new `XSRF-TOKEN` \
+                                        cookie, and the previous one stops working (see "CSRF token lifetime" \
+                                        above).
 
                                         The exact destination URLs are environment-specific and are not part \
                                         of this API's stable contract — only the three outcomes above are.""")
