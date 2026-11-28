@@ -3,6 +3,7 @@ package com.persiangulfwiki.core.admin.service;
 import com.persiangulfwiki.core.admin.dto.AdminUserCounts;
 import com.persiangulfwiki.core.admin.dto.AdminUserListResponse;
 import com.persiangulfwiki.core.admin.dto.AdminUserResponse;
+import com.persiangulfwiki.core.admin.dto.AdminUserUpdateRequest;
 import com.persiangulfwiki.core.admin.dto.RoleAssignment;
 import com.persiangulfwiki.core.admin.dto.RoleGrantRequest;
 import com.persiangulfwiki.core.admin.dto.UserStatusAction;
@@ -157,6 +158,18 @@ public class AdminService {
         userRepository.save(targetUser);
 
         auditLogService.record(actingAdminId, "USER_STATUS_" + request.action(), targetUserId, "enabled=" + enabled);
+    }
+
+    // All-or-nothing: the inner calls join this transaction (self-invocation skips their own
+    // @Transactional), so any 404/409 from one change rolls back every earlier one.
+    @Transactional
+    public void updateUser(UUID actingAdminId, UUID targetUserId, AdminUserUpdateRequest request) {
+        for (RoleGrantRequest roleChange : request.roleChanges()) {
+            grantOrRevokeRole(actingAdminId, targetUserId, roleChange);
+        }
+        if (request.status() != null) {
+            updateStatus(actingAdminId, targetUserId, request.status());
+        }
     }
 
     private void logIfAdminRole(Role role, String action, UUID actingAdminId, UUID targetUserId, String detail) {
