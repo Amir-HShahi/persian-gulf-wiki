@@ -7,6 +7,8 @@ import com.persiangulfwiki.core.article.entity.ArticleTranslation;
 import com.persiangulfwiki.core.article.repository.ArticleRevisionRepository;
 import com.persiangulfwiki.core.article.repository.ArticleTranslationRepository;
 import com.persiangulfwiki.core.config.SupportedLocales;
+import com.persiangulfwiki.core.media.service.ArticleTourService;
+import com.persiangulfwiki.core.media.service.ArticleTourService.Tour;
 import com.persiangulfwiki.core.subject.dto.SubjectMainImageResponse;
 import com.persiangulfwiki.core.subject.service.SubjectMainImageService;
 
@@ -21,13 +23,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 // Builds ArticleCardResponse, the approved-text summary that ArticleResponse and SubjectArticleResponse
-// show flat. Four queries for any number of articles: translations, revisions, and the subjects'
-// main images (two).
+// show flat. Five queries for any number of articles: translations, revisions, the subjects'
+// main images (two), and which articles have a 360° tour.
 @Service
 @RequiredArgsConstructor
 public class ArticleCardService {
@@ -37,6 +40,7 @@ public class ArticleCardService {
     private final ArticleTranslationRepository articleTranslationRepository;
     private final ArticleRevisionRepository articleRevisionRepository;
     private final SubjectMainImageService subjectMainImageService;
+    private final ArticleTourService articleTourService;
 
     @Transactional(readOnly = true)
     public Map<UUID, ArticleCardResponse> cardsOf(Collection<Article> articles, String language) {
@@ -60,16 +64,22 @@ public class ArticleCardService {
                 .collect(Collectors.toMap(ArticleRevision::getId, Function.identity()));
         Map<UUID, SubjectMainImageResponse> images = subjectMainImageService.mainImages(
                 articles.stream().map(Article::getSubjectId).filter(Objects::nonNull).distinct().toList());
+        Set<UUID> withTour = articleTourService.articlesWithTour(articles.stream().map(Article::getId).toList());
 
         Map<UUID, ArticleCardResponse> cards = new HashMap<>();
         for (Article article : articles) {
             ArticleTranslation translation = shown.get(article.getId());
             ArticleRevision revision = translation == null ? null : revisions.get(translation.getCurrentRevisionId());
             SubjectMainImageResponse image = article.getSubjectId() == null ? null : images.get(article.getSubjectId());
-            cards.put(article.getId(), translation == null || revision == null
-                    ? new ArticleCardResponse(article.getId(), null, null, null, null, null, image)
-                    : new ArticleCardResponse(article.getId(), translation.getLanguage(), translation.getSlug(),
-                            revision.getTitle(), revision.getSummary(), revision.getId(), image));
+            boolean isShown = translation != null && revision != null;
+            Tour tour = articleTourService.tourOf(article.getId(),
+                    isShown ? translation.getLanguage() : article.getCanonicalLanguage(), withTour);
+            cards.put(article.getId(), isShown
+                    ? new ArticleCardResponse(article.getId(), translation.getLanguage(), translation.getSlug(),
+                            revision.getTitle(), revision.getSummary(), revision.getId(), image,
+                            tour.hasPanorama360(), tour.tourUrl())
+                    : new ArticleCardResponse(article.getId(), null, null, null, null, null, image,
+                            tour.hasPanorama360(), tour.tourUrl()));
         }
         return Map.copyOf(cards);
     }

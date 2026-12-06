@@ -1,11 +1,13 @@
 package com.persiangulfwiki.core.search.service;
 
+import com.persiangulfwiki.core.media.service.ArticleTourService.Tour;
+import com.persiangulfwiki.core.media.service.ArticleTourService;
 import com.persiangulfwiki.core.search.dto.SearchHitResponse;
 import com.persiangulfwiki.core.search.dto.SearchResultsResponse;
 import com.persiangulfwiki.core.search.dto.SearchSuggestionResponse;
-import com.persiangulfwiki.core.search.repository.SearchRepository;
 import com.persiangulfwiki.core.search.repository.SearchRepository.SearchHit;
 import com.persiangulfwiki.core.search.repository.SearchRepository.SearchSuggestion;
+import com.persiangulfwiki.core.search.repository.SearchRepository;
 import com.persiangulfwiki.core.subject.entity.SubjectKind;
 import com.persiangulfwiki.core.subject.exception.InvalidSubjectKindException;
 
@@ -21,6 +23,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
@@ -46,6 +49,7 @@ public class SearchService {
 
     private final SearchRepository searchRepository;
     private final SearchRateLimitService searchRateLimitService;
+    private final ArticleTourService articleTourService;
 
     // Warns once per outage rather than on every query; reset by the next query that works.
     private final AtomicBoolean hasWarnedIndexMissing = new AtomicBoolean();
@@ -76,10 +80,15 @@ public class SearchService {
                 ? queryIndex(() -> searchRepository.didYouMean(text, lang), null)
                 : null;
 
+        Set<UUID> withTour = articleTourService.articlesWithTour(
+                hits.stream().map(SearchHit::getArticleId).distinct().toList());
         List<SearchHitResponse> items = hits.stream()
-                .map(hit -> new SearchHitResponse(hit.getTranslationId(), hit.getArticleId(), hit.getLanguage(),
-                        toSubjectKind(hit.getSubjectKind()), hit.getSlug(), hit.getTitle(), hit.getMatchedName(),
-                        hit.getSnippet()))
+                .map(hit -> {
+                    Tour tour = articleTourService.tourOf(hit.getArticleId(), hit.getLanguage(), withTour);
+                    return new SearchHitResponse(hit.getTranslationId(), hit.getArticleId(), hit.getLanguage(),
+                            toSubjectKind(hit.getSubjectKind()), hit.getSlug(), hit.getTitle(), hit.getMatchedName(),
+                            hit.getSnippet(), tour.hasPanorama360(), tour.tourUrl());
+                })
                 .toList();
         return new SearchResultsResponse(items, total, didYouMean);
     }
@@ -90,10 +99,16 @@ public class SearchService {
         String lang = language == null ? ANY : language;
         List<SearchSuggestion> suggestions =
                 queryIndex(() -> searchRepository.suggest(prefix.strip(), lang, limit), List.of());
+        Set<UUID> withTour = articleTourService.articlesWithTour(
+                suggestions.stream().map(SearchSuggestion::getArticleId).distinct().toList());
         return suggestions.stream()
-                .map(suggestion -> new SearchSuggestionResponse(suggestion.getTranslationId(),
-                        suggestion.getArticleId(), suggestion.getLanguage(), suggestion.getSlug(),
-                        suggestion.getTitle(), suggestion.getMatchedName()))
+                .map(suggestion -> {
+                    Tour tour = articleTourService.tourOf(suggestion.getArticleId(), suggestion.getLanguage(),
+                            withTour);
+                    return new SearchSuggestionResponse(suggestion.getTranslationId(), suggestion.getArticleId(),
+                            suggestion.getLanguage(), suggestion.getSlug(), suggestion.getTitle(),
+                            suggestion.getMatchedName(), tour.hasPanorama360(), tour.tourUrl());
+                })
                 .toList();
     }
 

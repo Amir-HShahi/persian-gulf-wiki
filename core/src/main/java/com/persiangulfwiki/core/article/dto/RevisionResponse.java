@@ -41,5 +41,11 @@ public record RevisionResponse(
         boolean isMachineGenerated,
         @Schema(description = "The model that wrote the text, e.g. `qwen3.5:4b`. Null whenever `isMachineGenerated` is "
                 + "false.", nullable = true)
-        @Nullable String machineModel) {
+        @Nullable String machineModel,
+        @Schema(description = "Whether the article's gallery has a published 360° panorama: show a 360° tour button "
+                + "when true.")
+        boolean hasPanorama360,
+        @Schema(description = "Link to the article's 360° tour viewer, opened in the language of this revision's translation. Null when "
+                + "`hasPanorama360` is false.", nullable = true)
+        @Nullable String tourUrl) {
 }

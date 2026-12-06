@@ -28,6 +28,7 @@ services:
       GOOGLE_CLIENT_SECRET: unused
       JWT_SECRET: ZGV2LW9ubHktbG9jYWwtand0LXNlY3JldC1ub3QtYS1yZWFsLWtleQ==  # base64 of "dev-only-local-jwt-secret-not-a-real-key"
       FRONTEND_BASE_URL: ${FRONTEND_BASE_URL:-http://localhost:3000}
+      TOUR_BASE_URL: ${TOUR_BASE_URL:-http://localhost:3001}
       FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-http://localhost:3000}
       COOKIE_DOMAIN: localhost
       SPRING_DATA_REDIS_HOST: redis

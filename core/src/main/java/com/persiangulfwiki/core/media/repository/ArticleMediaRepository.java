@@ -156,6 +156,17 @@ public interface ArticleMediaRepository extends JpaRepository<ArticleMedia, UUID
             """)
     List<PublishedImage> findPublishedImages(@Param("mediaIds") Collection<UUID> mediaIds);
 
+    // Those of the articles with a public 360° panorama: the per-article form of the subject facet
+    // has_360_tour (SubjectFacetRepository.HAS_360_TOUR_OF_S). idx_article_media_public covers it.
+    @Query("""
+            select distinct m.articleId from ArticleMedia m
+            where m.articleId in :articleIds
+              and m.type = com.persiangulfwiki.core.media.entity.MediaKind.PANORAMA_360
+              and m.processingStatus = com.persiangulfwiki.core.media.entity.ProcessingStatus.READY
+              and m.publicationStatus = com.persiangulfwiki.core.media.entity.PublicationStatus.PUBLISHED
+            """)
+    List<UUID> findArticleIdsWithPublicPanorama(@Param("articleIds") Collection<UUID> articleIds);
+
     interface PublishedImage {
 
         UUID getMediaId();

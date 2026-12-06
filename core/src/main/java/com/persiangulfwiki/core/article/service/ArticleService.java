@@ -19,6 +19,8 @@ import com.persiangulfwiki.core.article.repository.ArticleRepository;
 import com.persiangulfwiki.core.article.repository.ArticleRevisionRepository;
 import com.persiangulfwiki.core.article.repository.ArticleTranslationRepository;
 import com.persiangulfwiki.core.common.dto.PageResponse;
+import com.persiangulfwiki.core.media.service.ArticleTourService;
+import com.persiangulfwiki.core.media.service.ArticleTourService.Tour;
 import com.persiangulfwiki.core.subject.dto.SubjectMainImageResponse;
 import com.persiangulfwiki.core.subject.entity.Subject;
 import com.persiangulfwiki.core.subject.entity.SubjectKind;
@@ -58,6 +60,7 @@ public class ArticleService {
     private final ArticleTranslationRepository articleTranslationRepository;
     private final ArticleRevisionRepository articleRevisionRepository;
     private final ArticleRevisionService articleRevisionService;
+    private final ArticleTourService articleTourService;
     private final ArticleVisibilityService articleVisibilityService;
     private final SubjectRepository subjectRepository;
     private final SubjectService subjectService;
@@ -149,6 +152,7 @@ public class ArticleService {
                 .map(other -> new TranslationSlugResponse(other.getLanguage(), other.getSlug()))
                 .toList();
 
+        Tour tour = articleTourService.tourOf(article.getId(), translation.getLanguage());
         return new ArticleBySlugResponse(article.getId(), article.getSubjectId(), subjectKind, article.isMain(),
                 article.getCanonicalLanguage(), article.getCreatedAt(), article.getUpdatedAt(),
                 new PublishedTranslationResponse(translation.getId(), translation.getLanguage(), translation.getSlug(),
@@ -160,7 +164,7 @@ public class ArticleService {
                         revision.getMachineModel()),
                 subjectLinkService.resolve(List.of(body), readerLanguage),
                 articleRevisionService.liveTopicIds(article.getId()),
-                otherTranslations, source(article, translation));
+                otherTranslations, source(article, translation), tour.hasPanorama360(), tour.tourUrl());
     }
 
     // Only a published source is named: an unpublished one has no page to link to.
@@ -177,8 +181,8 @@ public class ArticleService {
 
     // Only translations with an approved revision are listed: title/summary come from
     // currentRevisionId, which only a moderator's APPROVE sets, so unreviewed text never
-    // reaches this public list. One page = four queries (translations, then their articles,
-    // revisions and subjects by id) rather than one per row. A merged-away subjectId filters on the
+    // reaches this public list. One page = a fixed handful of queries (translations, then their
+    // articles, revisions, subjects, main images and tours) rather than one per row. A merged-away subjectId filters on the
     // subject it was merged into, which now holds its articles. An unknown or archived topic slug
     // matches nothing -- an empty page, like an unknown subjectId -- rather than a 400.
     @Transactional(readOnly = true)
@@ -214,13 +218,15 @@ public class ArticleService {
                 .collect(Collectors.toMap(Subject::getId, Subject::getKind));
         Map<UUID, SubjectMainImageResponse> imagesBySubjectId = subjectMainImageService.mainImages(
                 articlesById.values().stream().map(Article::getSubjectId).filter(Objects::nonNull).distinct().toList());
+        Set<UUID> withTour = articleTourService.articlesWithTour(articlesById.keySet());
 
         List<ArticleListItemResponse> items = translations.stream()
                 .map(translation -> {
                     Article article = articlesById.get(translation.getArticleId());
                     return toListItemResponse(article, kindsBySubjectId.get(article.getSubjectId()), translation,
                             revisionsById.get(translation.getCurrentRevisionId()),
-                            article.getSubjectId() == null ? null : imagesBySubjectId.get(article.getSubjectId()));
+                            article.getSubjectId() == null ? null : imagesBySubjectId.get(article.getSubjectId()),
+                            articleTourService.tourOf(article.getId(), translation.getLanguage(), withTour));
                 })
                 .toList();
         return new PageResponse<>(items, page.getTotalElements());
@@ -266,15 +272,15 @@ public class ArticleService {
         return new ArticleResponse(article.getId(), article.getSubjectId(), subjectKind,
                 article.getCanonicalLanguage(), article.getCreatedByUserId(), article.getCreatedAt(),
                 article.getUpdatedAt(), card.language(), card.slug(), card.title(), card.summary(), card.revisionId(),
-                card.mainImage());
+                card.mainImage(), card.hasPanorama360(), card.tourUrl());
     }
 
     private ArticleListItemResponse toListItemResponse(
             Article article, @Nullable SubjectKind subjectKind, ArticleTranslation translation,
-            ArticleRevision revision, @Nullable SubjectMainImageResponse mainImage) {
+            ArticleRevision revision, @Nullable SubjectMainImageResponse mainImage, Tour tour) {
         return new ArticleListItemResponse(article.getId(), article.getSubjectId(), subjectKind,
                 article.getCanonicalLanguage(), article.getCreatedByUserId(), article.getCreatedAt(),
                 article.getUpdatedAt(), translation.getLanguage(), translation.getSlug(), revision.getTitle(),
-                revision.getSummary(), revision.getId(), mainImage);
+                revision.getSummary(), revision.getId(), mainImage, tour.hasPanorama360(), tour.tourUrl());
     }
 }

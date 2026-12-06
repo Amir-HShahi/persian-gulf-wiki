@@ -30,5 +30,11 @@ public record ArticleListItemResponse(
                 + "title and summary are shown here.") UUID currentRevisionId,
         @Schema(description = "The main image of the article's subject. Absent when the article has no subject, or "
                 + "its subject has no public main image.", nullable = true)
-        @Nullable SubjectMainImageResponse mainImage) {
+        @Nullable SubjectMainImageResponse mainImage,
+        @Schema(description = "Whether the article's gallery has a published 360° panorama: show a 360° tour button "
+                + "when true.")
+        boolean hasPanorama360,
+        @Schema(description = "Link to the article's 360° tour viewer, opened in `language`. Null when "
+                + "`hasPanorama360` is false.", nullable = true)
+        @Nullable String tourUrl) {
 }

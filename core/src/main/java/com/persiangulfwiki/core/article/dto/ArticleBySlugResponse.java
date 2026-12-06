@@ -45,5 +45,11 @@ public record ArticleBySlugResponse(
         List<TranslationSlugResponse> otherTranslations,
         @Schema(description = "The published translation the article's other translations are translated from. Null "
                 + "when none has been chosen, or it has nothing approved.", nullable = true)
-        @Nullable ArticleSourceResponse source) {
+        @Nullable ArticleSourceResponse source,
+        @Schema(description = "Whether the article's gallery has a published 360° panorama: show a 360° tour button "
+                + "when true.")
+        boolean hasPanorama360,
+        @Schema(description = "Link to the article's 360° tour viewer, opened in `translation.language`. Null when "
+                + "`hasPanorama360` is false.", nullable = true)
+        @Nullable String tourUrl) {
 }

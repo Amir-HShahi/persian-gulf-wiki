@@ -11,6 +11,8 @@ import com.persiangulfwiki.core.article.exception.DuplicateTranslationLanguageEx
 import com.persiangulfwiki.core.article.exception.TranslationNotFoundException;
 import com.persiangulfwiki.core.article.repository.ArticleRepository;
 import com.persiangulfwiki.core.article.repository.ArticleTranslationRepository;
+import com.persiangulfwiki.core.media.service.ArticleTourService.Tour;
+import com.persiangulfwiki.core.media.service.ArticleTourService;
 
 import lombok.RequiredArgsConstructor;
 
@@ -29,6 +31,7 @@ public class ArticleTranslationService {
     private final ArticleTranslationRepository articleTranslationRepository;
     private final ArticleRevisionService articleRevisionService;
     private final ArticleVisibilityService articleVisibilityService;
+    private final ArticleTourService articleTourService;
 
     // Adds a language to an existing article, writing that language's first DRAFT revision in
     // the same transaction -- same "detail row must exist together with its parent" reasoning
@@ -101,10 +104,11 @@ public class ArticleTranslationService {
     }
 
     private TranslationResponse toResponse(ArticleTranslation translation, Article article) {
+        Tour tour = articleTourService.tourOf(article.getId(), translation.getLanguage());
         return new TranslationResponse(translation.getId(), translation.getArticleId(), translation.getLanguage(),
                 translation.getSlug(), translation.getCurrentRevisionId(), translation.getSourceRevisionId(),
                 translation.getTranslationState(), translation.getCreatedAt(), translation.getUpdatedAt(),
                 articleRevisionService.liveTopicIds(translation.getArticleId()),
-                translation.getId().equals(article.getSourceTranslationId()));
+                translation.getId().equals(article.getSourceTranslationId()), tour.hasPanorama360(), tour.tourUrl());
     }
 }

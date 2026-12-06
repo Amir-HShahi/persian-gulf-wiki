@@ -8,8 +8,8 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.UUID;
 
-// Internal only: no response exposes it as an object. ArticleResponse and SubjectArticleResponse copy
-// its fields flat. Read off one approved translation only -- never a draft.
+// ArticleResponse and SubjectArticleResponse copy its fields flat; ContributedArticleResponse exposes
+// it as an object, so its fields are public API. Read off one approved translation only -- never a draft.
 @Schema(description = "Enough of an article to show it as a link or card. The text comes from one approved "
         + "translation, picked for the reader: their language (from `Accept-Language`: fa, en or ar; anything else "
         + "gets fa), else Farsi, else the article's own language, else any other it is published in. Until the "
@@ -29,5 +29,11 @@ public record ArticleCardResponse(
         @Nullable UUID revisionId,
         @Schema(description = "The main image of the article's subject. Absent when the article has no subject, or "
                 + "its subject has no public main image.", nullable = true)
-        @Nullable SubjectMainImageResponse mainImage) {
+        @Nullable SubjectMainImageResponse mainImage,
+        @Schema(description = "Whether the article's gallery has a published 360° panorama: show a 360° tour button "
+                + "when true.")
+        boolean hasPanorama360,
+        @Schema(description = "Link to the article's 360° tour viewer, opened in `language`, or the article's original language while `language` is null. Null when "
+                + "`hasPanorama360` is false.", nullable = true)
+        @Nullable String tourUrl) {
 }

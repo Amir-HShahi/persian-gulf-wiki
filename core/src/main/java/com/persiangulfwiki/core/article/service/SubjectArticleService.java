@@ -178,7 +178,7 @@ public class SubjectArticleService {
                     ArticleCardResponse card = cards.get(article.getId());
                     return new SubjectArticleResponse(article.getId(), article.isMain(), card.language(),
                             !language.equals(card.language()), card.slug(), card.title(), card.summary(),
-                            card.revisionId(), card.mainImage());
+                            card.revisionId(), card.mainImage(), card.hasPanorama360(), card.tourUrl());
                 })
                 .toList();
     }
