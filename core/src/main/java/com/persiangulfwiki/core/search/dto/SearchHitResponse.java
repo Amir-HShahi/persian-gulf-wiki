@@ -36,5 +36,11 @@ public record SearchHitResponse(
                 + "wrapped in `<mark>`, so it is safe to insert as HTML as it is. Do not escape it again (the marks "
                 + "would show as text), and do not build HTML from any other field the same way. Empty when there "
                 + "is nothing to excerpt.", example = "… در <mark>تنگه</mark> <mark>هرمز</mark> …")
-        String snippet) {
+        String snippet,
+        @Schema(description = "Whether the article's gallery has a published 360° panorama: show a 360° tour button "
+                + "when true.")
+        boolean hasPanorama360,
+        @Schema(description = "Link to the article's 360° tour viewer, opened in `language`. Null when "
+                + "`hasPanorama360` is false.", nullable = true)
+        @Nullable String tourUrl) {
 }

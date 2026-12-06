@@ -29,5 +29,11 @@ public record CurrentFeaturedArticleResponse(
         @Nullable SubjectMainImageResponse mainImage,
         @Schema(description = "The scheduled window that picked this article. Absent when no window is live in this "
                 + "language and the newest published article is shown instead.", nullable = true)
-        @Nullable UUID featuredArticleId) {
+        @Nullable UUID featuredArticleId,
+        @Schema(description = "Whether the article's gallery has a published 360° panorama: show a 360° tour button "
+                + "when true.")
+        boolean hasPanorama360,
+        @Schema(description = "Link to the article's 360° tour viewer, opened in `language`. Null when "
+                + "`hasPanorama360` is false.", nullable = true)
+        @Nullable String tourUrl) {
 }

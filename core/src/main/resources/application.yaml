@@ -77,6 +77,9 @@ app:
     from-address: ${MAIL_FROM}
   cors:
     allowed-origins: ${FRONTEND_ORIGINS}
+  tour:
+    # The 360° tour viewer app; article responses link to {base-url}/?articleId=…&language=…
+    base-url: ${TOUR_BASE_URL}
   cookie:
     # Registrable parent domain shared by the API and frontend hosts (e.g.
     # "persiangulfwiki.ravensandrunes.me" for api.persiangulfwiki.ravensandrunes.me +

@@ -1,5 +1,7 @@
 package com.persiangulfwiki.core.search.service;
 
+import com.persiangulfwiki.core.media.repository.ArticleMediaRepository;
+import com.persiangulfwiki.core.media.service.ArticleTourService;
 import com.persiangulfwiki.core.search.dto.SearchHitResponse;
 import com.persiangulfwiki.core.search.dto.SearchResultsResponse;
 import com.persiangulfwiki.core.search.dto.SearchSuggestionResponse;
@@ -46,11 +48,16 @@ class SearchServiceTests {
     @Mock
     private SearchRateLimitService searchRateLimitService;
 
+    // No article has a tour: the repository mock finds no panoramas.
+    @Mock
+    private ArticleMediaRepository articleMediaRepository;
+
     private SearchService searchService;
 
     @BeforeEach
     void setUp() {
-        searchService = new SearchService(searchRepository, searchRateLimitService);
+        searchService = new SearchService(searchRepository, searchRateLimitService,
+                new ArticleTourService(articleMediaRepository, "http://localhost:3001"));
     }
 
     private record Hit(UUID getTranslationId, UUID getArticleId, String getLanguage, @Nullable String getSubjectKind,
@@ -87,7 +94,7 @@ class SearchServiceTests {
         assertThat(response.didYouMean()).isNull();
         assertThat(response.items()).hasSize(2);
         assertThat(response.items().getFirst()).isEqualTo(new SearchHitResponse(kish.getTranslationId(),
-                kish.getArticleId(), "fa", SubjectKind.ISLAND, "kish", "جزیره کیش", "قیس", "<mark>کیش</mark>"));
+                kish.getArticleId(), "fa", SubjectKind.ISLAND, "kish", "جزیره کیش", "قیس", "<mark>کیش</mark>", false, null));
         assertThat(response.items().get(1).subjectKind()).isNull();
         verify(searchRateLimitService).requireWithinSearchLimit(CLIENT);
         verify(searchRepository, never()).didYouMean(anyString(), anyString());
@@ -220,7 +227,7 @@ class SearchServiceTests {
         List<SearchSuggestionResponse> suggestions = searchService.suggest(CLIENT, " هرم ", "fa", 8);
 
         assertThat(suggestions).containsExactly(new SearchSuggestionResponse(hormuz.getTranslationId(),
-                hormuz.getArticleId(), "fa", "hormuz", "تنگه هرمز", null));
+                hormuz.getArticleId(), "fa", "hormuz", "تنگه هرمز", null, false, null));
         verify(searchRateLimitService).requireWithinSuggestionLimit(CLIENT);
         verify(searchRateLimitService, never()).requireWithinSearchLimit(anyString());
     }

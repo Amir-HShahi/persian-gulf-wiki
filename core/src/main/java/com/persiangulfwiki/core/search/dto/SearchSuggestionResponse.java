@@ -22,5 +22,11 @@ public record SearchSuggestionResponse(
 
         @Schema(description = "The other name of the article's subject that matched what was typed, when the "
                 + "title did not. Null when the title matched. Plain text -- escape it.", nullable = true)
-        @Nullable String matchedName) {
+        @Nullable String matchedName,
+        @Schema(description = "Whether the article's gallery has a published 360° panorama: show a 360° tour button "
+                + "when true.")
+        boolean hasPanorama360,
+        @Schema(description = "Link to the article's 360° tour viewer, opened in `language`. Null when "
+                + "`hasPanorama360` is false.", nullable = true)
+        @Nullable String tourUrl) {
 }

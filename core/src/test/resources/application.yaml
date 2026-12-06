@@ -28,6 +28,8 @@ app:
     from-address: noreply@example.com
   cors:
     allowed-origins: http://localhost:3000
+  tour:
+    base-url: http://localhost:3001
   cookie:
     domain: localhost
   oauth2:

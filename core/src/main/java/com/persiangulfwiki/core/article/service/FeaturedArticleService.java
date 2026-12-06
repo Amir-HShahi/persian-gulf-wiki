@@ -17,6 +17,8 @@ import com.persiangulfwiki.core.article.repository.ArticleTranslationRepository;
 import com.persiangulfwiki.core.article.repository.FeaturedArticleRepository;
 import com.persiangulfwiki.core.article.repository.FeaturedArticleRepository.LiveFeature;
 import com.persiangulfwiki.core.common.dto.PageResponse;
+import com.persiangulfwiki.core.media.service.ArticleTourService;
+import com.persiangulfwiki.core.media.service.ArticleTourService.Tour;
 import com.persiangulfwiki.core.subject.entity.Subject;
 import com.persiangulfwiki.core.subject.repository.SubjectRepository;
 import com.persiangulfwiki.core.subject.service.SubjectMainImageService;
@@ -32,9 +34,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 // The home page's featured article. Admins schedule windows; the reader gets the article of the
 // latest-started live window that is published in their language, else the newest published
@@ -53,6 +57,7 @@ public class FeaturedArticleService {
     private final ArticleRevisionRepository articleRevisionRepository;
     private final SubjectRepository subjectRepository;
     private final SubjectMainImageService subjectMainImageService;
+    private final ArticleTourService articleTourService;
 
     /** Throws FeaturedArticleNotFoundException when nothing at all is published in {@code language}. */
     @Transactional(readOnly = true)
@@ -72,19 +77,26 @@ public class FeaturedArticleService {
         ArticleRevision revision = articleRevisionRepository.findById(translation.getCurrentRevisionId())
                 .orElseThrow(RevisionNotFoundException::new);
         UUID subjectId = article.getSubjectId();
+        Tour tour = articleTourService.tourOf(article.getId(), translation.getLanguage());
         return new CurrentFeaturedArticleResponse(article.getId(), subjectId,
                 subjectId == null ? null : subjectRepository.findById(subjectId).map(Subject::getKind).orElse(null),
                 translation.getLanguage(), translation.getSlug(), revision.getTitle(), revision.getSummary(),
                 revision.getId(),
                 subjectId == null ? null : subjectMainImageService.mainImages(Set.of(subjectId)).get(subjectId),
-                featuredArticleId);
+                featuredArticleId, tour.hasPanorama360(), tour.tourUrl());
     }
 
     @Transactional(readOnly = true)
     public PageResponse<FeaturedArticleResponse> list(Pageable pageable) {
         Page<FeaturedArticle> page = featuredArticleRepository.findAllByOrderByStartsAtDescIdAsc(pageable);
-        return new PageResponse<>(page.getContent().stream().map(FeaturedArticleService::toResponse).toList(),
-                page.getTotalElements());
+        List<UUID> articleIds = page.getContent().stream().map(FeaturedArticle::getArticleId).distinct().toList();
+        Map<UUID, String> languages = articleRepository.findAllById(articleIds).stream()
+                .collect(Collectors.toMap(Article::getId, Article::getCanonicalLanguage));
+        Set<UUID> withTour = articleTourService.articlesWithTour(articleIds);
+        return new PageResponse<>(page.getContent().stream()
+                .map(window -> toResponse(window, articleTourService.tourOf(window.getArticleId(),
+                        languages.get(window.getArticleId()), withTour)))
+                .toList(), page.getTotalElements());
     }
 
     // An article with nothing approved yet may be scheduled -- the window simply shows nothing
@@ -95,9 +107,7 @@ public class FeaturedArticleService {
         if (request.endsAt() != null && !request.endsAt().isAfter(startsAt)) {
             throw new InvalidFeaturedArticleWindowException();
         }
-        if (!articleRepository.existsById(request.articleId())) {
-            throw new ArticleNotFoundException();
-        }
+        Article article = articleRepository.findById(request.articleId()).orElseThrow(ArticleNotFoundException::new);
         FeaturedArticle window = featuredArticleRepository.save(FeaturedArticle.builder()
                 .articleId(request.articleId())
                 .startsAt(startsAt)
@@ -106,7 +116,7 @@ public class FeaturedArticleService {
                 .build());
         log.info("admin {} featured article {} from {} (window {})", adminUserId, request.articleId(), startsAt,
                 window.getId());
-        return toResponse(window);
+        return toResponse(window, articleTourService.tourOf(article.getId(), article.getCanonicalLanguage()));
     }
 
     @Transactional
@@ -117,8 +127,9 @@ public class FeaturedArticleService {
         log.info("admin {} removed featured-article window {}", adminUserId, featuredArticleId);
     }
 
-    private static FeaturedArticleResponse toResponse(FeaturedArticle window) {
+    private static FeaturedArticleResponse toResponse(FeaturedArticle window, Tour tour) {
         return new FeaturedArticleResponse(window.getId(), window.getArticleId(), window.getStartsAt(),
-                window.getEndsAt(), window.getFeaturedByUserId(), window.getCreatedAt());
+                window.getEndsAt(), window.getFeaturedByUserId(), window.getCreatedAt(), tour.hasPanorama360(),
+                tour.tourUrl());
     }
 }

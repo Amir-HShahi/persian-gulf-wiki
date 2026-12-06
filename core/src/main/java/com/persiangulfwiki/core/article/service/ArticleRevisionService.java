@@ -7,14 +7,16 @@ import com.persiangulfwiki.core.article.entity.ArticleRevision;
 import com.persiangulfwiki.core.article.entity.ArticleTranslation;
 import com.persiangulfwiki.core.article.entity.RevisionStatus;
 import com.persiangulfwiki.core.article.event.RevisionSubmittedEvent;
+import com.persiangulfwiki.core.article.exception.ArticleNotFoundException;
 import com.persiangulfwiki.core.article.exception.NotRevisionAuthorException;
 import com.persiangulfwiki.core.article.exception.RevisionNotEditableException;
 import com.persiangulfwiki.core.article.exception.RevisionNotFoundException;
 import com.persiangulfwiki.core.article.exception.TranslationNotFoundException;
-import com.persiangulfwiki.core.article.exception.ArticleNotFoundException;
 import com.persiangulfwiki.core.article.repository.ArticleRepository;
 import com.persiangulfwiki.core.article.repository.ArticleRevisionRepository;
 import com.persiangulfwiki.core.article.repository.ArticleTranslationRepository;
+import com.persiangulfwiki.core.media.service.ArticleTourService.Tour;
+import com.persiangulfwiki.core.media.service.ArticleTourService;
 import com.persiangulfwiki.core.subject.service.SubjectInfoboxCacheService;
 import com.persiangulfwiki.core.topic.exception.InvalidTopicIdsException;
 import com.persiangulfwiki.core.topic.service.TopicService;
@@ -47,6 +49,7 @@ public class ArticleRevisionService {
     private final SubjectLinkService subjectLinkService;
     private final SubjectArticleService subjectArticleService;
     private final TopicService topicService;
+    private final ArticleTourService articleTourService;
 
     // Converts JsonNode (every DTO's shape for `body`) to/from the pre-serialized JSON-text
     // String the entity actually stores. See the JSON-mapping decision comment on
@@ -120,7 +123,8 @@ public class ArticleRevisionService {
         revision.setBody(toJson(request.body()));
         revision.setSummary(request.summary());
 
-        return toResponse(articleRevisionRepository.save(revision), readerLanguage);
+        return toResponse(articleRevisionRepository.save(revision), readerLanguage,
+                articleTourService.tourOf(articleId, translation.getLanguage()));
     }
 
     // Silently drops revisions the caller may not read (see isReadableBy) rather than
@@ -142,10 +146,11 @@ public class ArticleRevisionService {
         revisions.forEach(revision -> bodies.put(revision.getId(), fromJson(revision.getBody())));
         // One lookup for every revision's links rather than one per revision.
         Map<UUID, SubjectLinkResponse> links = subjectLinkService.resolve(bodies.values(), readerLanguage);
+        Tour tour = articleTourService.tourOf(articleId, translation.getLanguage());
         return revisions.stream()
                 .map(revision -> {
                     JsonNode body = bodies.get(revision.getId());
-                    return toResponse(revision, body, subjectLinkService.retainLinkedFrom(body, links));
+                    return toResponse(revision, body, subjectLinkService.retainLinkedFrom(body, links), tour);
                 })
                 .toList();
     }
@@ -160,7 +165,7 @@ public class ArticleRevisionService {
         if (!isReadableBy(revision, callerUserId, isCallerModerator)) {
             throw new RevisionNotFoundException();
         }
-        return toResponse(revision, readerLanguage);
+        return toResponse(revision, readerLanguage, articleTourService.tourOf(articleId, language));
     }
 
     // Moves DRAFT|CHANGES_REQUESTED -> PENDING, then announces it.
@@ -190,7 +195,7 @@ public class ArticleRevisionService {
 
         eventPublisher.publishEvent(new RevisionSubmittedEvent(saved.getId(), firstSubmission));
 
-        return toResponse(saved, readerLanguage);
+        return toResponse(saved, readerLanguage, articleTourService.tourOf(articleId, language));
     }
 
     // Read-only status probe for the moderation package, which must refuse to record a
@@ -341,15 +346,17 @@ public class ArticleRevisionService {
         return objectMapper.readTree(json);
     }
 
-    private RevisionResponse toResponse(ArticleRevision revision, String readerLanguage) {
+    private RevisionResponse toResponse(ArticleRevision revision, String readerLanguage, Tour tour) {
         JsonNode body = fromJson(revision.getBody());
-        return toResponse(revision, body, subjectLinkService.resolve(List.of(body), readerLanguage));
+        return toResponse(revision, body, subjectLinkService.resolve(List.of(body), readerLanguage), tour);
     }
 
-    private RevisionResponse toResponse(ArticleRevision revision, JsonNode body, Map<UUID, SubjectLinkResponse> links) {
+    private RevisionResponse toResponse(ArticleRevision revision, JsonNode body, Map<UUID, SubjectLinkResponse> links,
+            Tour tour) {
         return new RevisionResponse(revision.getId(), revision.getTranslationId(), revision.getRevisionNumber(),
                 revision.getParentRevisionId(), revision.getTitle(), body, revision.getSummary(),
                 revision.getStatus(), revision.getAuthorId(), revision.getCreatedAt(), links,
-                sorted(revision.getTopicIds()), revision.isMachineGenerated(), revision.getMachineModel());
+                sorted(revision.getTopicIds()), revision.isMachineGenerated(), revision.getMachineModel(),
+                tour.hasPanorama360(), tour.tourUrl());
     }
 }

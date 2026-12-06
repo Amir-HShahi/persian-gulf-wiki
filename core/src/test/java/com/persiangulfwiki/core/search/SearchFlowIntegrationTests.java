@@ -6,9 +6,15 @@ import com.jayway.jsonpath.JsonPath;
 import com.persiangulfwiki.core.TestcontainersConfiguration;
 import com.persiangulfwiki.core.article.dto.CreateArticleRequest;
 import com.persiangulfwiki.core.article.entity.RevisionStatus;
+import com.persiangulfwiki.core.article.repository.ArticleRepository;
 import com.persiangulfwiki.core.article.service.ArticleRevisionService;
 import com.persiangulfwiki.core.auth.dto.LoginRequest;
 import com.persiangulfwiki.core.auth.dto.RegisterRequest;
+import com.persiangulfwiki.core.media.entity.MediaKind;
+import com.persiangulfwiki.core.media.entity.ProcessingStatus;
+import com.persiangulfwiki.core.media.entity.PublicationStatus;
+import com.persiangulfwiki.core.media.repository.ArticleMediaRepository;
+import com.persiangulfwiki.core.media.repository.MediaMetadataVersionRepository;
 import com.persiangulfwiki.core.subject.entity.Subject;
 import com.persiangulfwiki.core.subject.entity.SubjectKind;
 import com.persiangulfwiki.core.subject.repository.SubjectRepository;
@@ -39,6 +45,7 @@ import java.util.Random;
 import java.util.UUID;
 
 import static com.persiangulfwiki.core.CsrfTestSupport.xsrf;
+import static com.persiangulfwiki.core.MediaTestSupport.seedMedia;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalToIgnoringCase;
@@ -100,6 +107,15 @@ class SearchFlowIntegrationTests {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private ArticleRepository articleRepository;
+
+    @Autowired
+    private ArticleMediaRepository articleMediaRepository;
+
+    @Autowired
+    private MediaMetadataVersionRepository mediaMetadataVersionRepository;
 
     private Cookie authorCookie;
 
@@ -482,5 +498,26 @@ class SearchFlowIntegrationTests {
                 .andExpect(jsonPath("$.data.total").value(1))
                 .andExpect(jsonPath("$.data.items[0].id").value(article.toString()));
         search("q", word).andExpect(jsonPath("$.data.items[0].articleId").value(article.toString()));
+    }
+
+    // Hits and suggestions say which articles have a public 360° tour, each linked in the hit's language.
+    @Test
+    void hitsAndSuggestionsCarryTheTourOfArticlesWithAPublicPanorama() throws Exception {
+        String word = latinToken();
+        UUID toured = publish(null, "en", word + " cliffs", "Cliffs.");
+        UUID plain = publish(null, "en", word + " dunes", "Dunes.");
+        seedMedia(articleMediaRepository, mediaMetadataVersionRepository, toured,
+                articleRepository.findById(toured).orElseThrow().getCreatedByUserId(), MediaKind.PANORAMA_360,
+                ProcessingStatus.READY, PublicationStatus.PUBLISHED);
+        reconcile();
+        String url = "http://localhost:3001/?articleId=" + toured + "&language=en";
+
+        search("q", word)
+                .andExpect(jsonPath("$.data.items[?(@.articleId == '" + toured + "')].hasPanorama360").value(true))
+                .andExpect(jsonPath("$.data.items[?(@.articleId == '" + toured + "')].tourUrl").value(url))
+                .andExpect(jsonPath("$.data.items[?(@.articleId == '" + plain + "')].hasPanorama360").value(false));
+        suggest("prefix", word)
+                .andExpect(jsonPath("$.data[?(@.articleId == '" + toured + "')].tourUrl").value(url))
+                .andExpect(jsonPath("$.data[?(@.articleId == '" + plain + "')].hasPanorama360").value(false));
     }
 }
