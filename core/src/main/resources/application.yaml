@@ -1,4 +1,6 @@
 server:
+  # Heroku picks the port at boot and passes it as PORT; everywhere else it is unset.
+  port: ${PORT:8080}
   forward-headers-strategy: framework
 
 spring:
