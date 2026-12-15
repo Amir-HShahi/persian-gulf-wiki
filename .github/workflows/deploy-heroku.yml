@@ -38,7 +38,6 @@ jobs:
       # Heroku's registry takes a plain single-image manifest; a provenance attestation would turn
       # the push into a manifest list, which it rejects.
       - name: Build and push the API image
-        id: api
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -49,7 +48,6 @@ jobs:
           provenance: false
           tags: registry.heroku.com/${{ env.API_APP }}/web
       - name: Build and push the worker image
-        id: worker
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -60,19 +58,22 @@ jobs:
           provenance: false
           tags: registry.heroku.com/${{ env.WORKER_APP }}/worker
       # What `heroku container:release` does, through the Platform API so the runner needs no CLI.
-      # Only the image changes; how many dynos run, and their size, stay as set on Heroku.
+      # Heroku wants the image's config digest as its registry stores it; build-push-action's
+      # imageid output is a different digest and Heroku answers 404 to it, so it is read back
+      # from the registry. Only the image changes; dyno count and size stay as set on Heroku.
       - name: Release both images
         env:
           HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
-          API_IMAGE: ${{ steps.api.outputs.imageid }}
-          WORKER_IMAGE: ${{ steps.worker.outputs.imageid }}
         run: |
           release() {
+            image=$(curl -fsS -u "_:$HEROKU_API_KEY" \
+              -H "Accept: application/vnd.docker.distribution.manifest.v2+json" \
+              "https://registry.heroku.com/v2/$1/$2/manifests/latest" | jq -r .config.digest)
             curl -fsS -X PATCH "https://api.heroku.com/apps/$1/formation" \
               -H "Authorization: Bearer $HEROKU_API_KEY" \
               -H "Content-Type: application/json" \
               -H "Accept: application/vnd.heroku+json; version=3.docker-releases" \
-              -d "{\"updates\":[{\"type\":\"$2\",\"docker_image\":\"$3\"}]}" > /dev/null
+              -d "{\"updates\":[{\"type\":\"$2\",\"docker_image\":\"$image\"}]}" > /dev/null
           }
-          release "$API_APP" web "$API_IMAGE"
-          release "$WORKER_APP" worker "$WORKER_IMAGE"
+          release "$API_APP" web
+          release "$WORKER_APP" worker
