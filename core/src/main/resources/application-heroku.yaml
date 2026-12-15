@@ -1,0 +1,11 @@
+# Heroku only (SPRING_PROFILES_ACTIVE=heroku). Heroku sets REDIS_URL itself and changes it when it
+# moves the Key-Value Store, so it is read here rather than copied into another variable.
+spring:
+  data:
+    redis:
+      url: ${REDIS_URL}
+
+app:
+  redis:
+    # Heroku Key-Value Store's certificate is self-signed per instance; see RedisTlsConfig.
+    verify-peer: false
